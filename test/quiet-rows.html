@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ghar · quiet-hours rows</title>
+  <style>
+    body{margin:0;padding:20px;background:#12100e;color:#eee;
+      font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+    h1{font:600 15px/1.4 -apple-system,system-ui;margin:0 0 12px}
+    #out{white-space:pre-wrap}.pass{color:#6ee7a8}.fail{color:#ff8f8f}
+    #app{position:fixed;left:-9999px;top:0;width:620px}
+  </style>
+</head>
+<body>
+  <h1>Quiet-hours rows and the footer</h1>
+  <div id="out">running…</div>
+  <div id="app"></div>
+  <script type="module">
+    /*
+     * The two quiet-hours time fields used to sit there disabled and empty-looking
+     * whenever quiet hours were off, which read as a broken control. They should
+     * be absent instead, and appear the moment the switch goes on.
+     */
+    const out = document.getElementById("out");
+    const lines = [];
+    let failures = 0;
+    function check(name, ok, detail = "") {
+      if (!ok) failures += 1;
+      lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+      out.innerHTML = lines
+        .map((l) => `<span class="${l.startsWith("PASS") ? "pass" : "fail"}">${l}</span>`)
+        .join("\n");
+    }
+
+    const disk = new Map([["settings", {
+      language: "hi", appearance: "classic", paused: false,
+      enabled: { greeting: true, water: true, breakfast: true, lunch: true, dinner: true,
+                 breaks: true, posture: true, battery: true, charger: true, screenTime: true,
+                 bedtime: true, call: true, festival: true, custom: true,
+                 weather: false, birthday: false },
+      intervals: { water: 20, breaks: 60, posture: 30, screenTime: 120 },
+      // Off, exactly as the user has it.
+      quietHours: { enabled: false, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 }, bedtimeAt: { hour: 23, minute: 50 },
+      breakfastAt: { hour: 9, minute: 0 }, lunchAt: { hour: 14, minute: 0 },
+      dinnerAt: { hour: 21, minute: 0 }, gymAt: { hour: 17, minute: 30 },
+      idleSkipMinutes: 10, showTranslation: true, fallbackToNotification: true,
+      launchAtLogin: true, birthday: null, customReminders: [],
+      messageOverrides: {}, onboarded: true,
+    }]]);
+
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => Math.floor(Math.random() * 1e9),
+      unregisterCallback: () => {},
+      convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        if (cmd === "plugin:store|load" || cmd === "plugin:store|get_store") return 1;
+        if (cmd === "plugin:store|get") return [disk.get(args.key) ?? null, disk.has(args.key)];
+        if (cmd === "plugin:store|set") { disk.set(args.key, args.value); return null; }
+        if (cmd === "plugin:event|listen") return Math.floor(Math.random() * 1e9);
+        return null;
+      },
+    };
+
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    for (const link of parsed.head.querySelectorAll("link[rel=stylesheet]")) {
+      const loaded = new Promise((r) => {
+        link.addEventListener("load", r, { once: true });
+        link.addEventListener("error", r, { once: true });
+      });
+      document.head.append(link);
+      await loaded;
+    }
+    document.getElementById("app").append(...parsed.body.children);
+    document.querySelectorAll("#app script").forEach((n) => n.remove());
+    await import("/src/settings.ts");
+    await new Promise((r) => setTimeout(r, 200));
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const startRow = document.getElementById("quiet-start-row");
+    const endRow = document.getElementById("quiet-end-row");
+    const toggle = document.getElementById("quiet-enabled");
+    const shown = (el) => el.getClientRects().length > 0;
+
+    check("quiet switch is off to begin with", toggle.checked === false);
+    check("'Quiet from' row is not rendered", !shown(startRow));
+    check("'Quiet until' row is not rendered", !shown(endRow));
+
+    // Turning it on must bring both rows back, with their times filled in.
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(400);
+
+    check("'Quiet from' row appears", shown(startRow));
+    check("'Quiet until' row appears", shown(endRow));
+    check("'Quiet from' carries its time",
+      document.getElementById("quiet-start").value === "23:30",
+      document.getElementById("quiet-start").value);
+    check("'Quiet until' carries its time",
+      document.getElementById("quiet-end").value === "07:00",
+      document.getElementById("quiet-end").value);
+    check("the fields are usable, not greyed out",
+      document.getElementById("quiet-start").disabled === false);
+
+    // And off again.
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(400);
+    check("both rows go away again", !shown(startRow) && !shown(endRow));
+    check("the switch state was saved", disk.get("settings")?.quietHours?.enabled === false);
+
+    /* --- The credit line -------------------------------------------------- */
+    const notes = [...document.querySelectorAll("#app .footer-note")];
+    check("there are two footer lines", notes.length === 2, `${notes.length}`);
+    check("the privacy line is first",
+      notes[0]?.textContent.includes("no account, no analytics"), notes[0]?.textContent.trim());
+    check("the credit names Anubhav",
+      notes[1]?.textContent.includes("Anubhav"), notes[1]?.textContent.trim());
+    check("the credit reads as intended",
+      notes[1]?.textContent.includes("always there to take care"),
+      notes[1]?.textContent.trim());
+    check("both lines share one style",
+      notes[0]?.className === notes[1]?.className,
+      `${notes[0]?.className} / ${notes[1]?.className}`);
+    const a = getComputedStyle(notes[0]);
+    const b = getComputedStyle(notes[1]);
+    check("same font and colour",
+      a.font === b.font && a.color === b.color,
+      `${b.font} ${b.color}`);
+
+    /* --- Editable lines are discoverable on row hover --------------------- */
+    const rule = [...document.styleSheets].flatMap((s) => {
+      try { return [...s.cssRules]; } catch { return []; }
+    }).find((r) => r.selectorText?.includes(".reminder:hover textarea.reminder-line"));
+    check("hovering the row reveals the line field", Boolean(rule), rule?.cssText ?? "no rule");
+
+    lines.push("");
+    lines.push(failures === 0 ? "PASS  all checks" : `FAIL  ${failures} check(s) failed`);
+    out.innerHTML = lines
+      .map((l) => `<span class="${l.startsWith("FAIL") ? "fail" : "pass"}">${l}</span>`)
+      .join("\n");
+  </script>
+</body>
+</html>

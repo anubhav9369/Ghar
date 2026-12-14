@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ghar · rewriting her lines</title>
+  <style>
+    body{margin:0;padding:20px;background:#12100e;color:#eee;
+      font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+    h1{font:600 15px/1.4 -apple-system,system-ui;margin:0 0 12px}
+    #out{white-space:pre-wrap}.pass{color:#6ee7a8}.fail{color:#ff8f8f}
+    #app{position:fixed;left:-9999px;top:0;width:640px}
+  </style>
+</head>
+<body>
+  <h1>Rewriting her lines</h1>
+  <div id="out">running…</div>
+  <div id="app"></div>
+  <script type="module">
+    /*
+     * Drives the real settings window against a fake store and checks the whole
+     * round trip for a rewritten line: typing persists it, the overlay's copy
+     * resolver picks it up, clearing the box resets it, and a rewrite made in one
+     * language never leaks into another.
+     */
+    const out = document.getElementById("out");
+    const lines = [];
+    let failures = 0;
+    function check(name, ok, detail = "") {
+      if (!ok) failures += 1;
+      lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+      out.innerHTML = lines
+        .map((l) => `<span class="${l.startsWith("PASS") ? "pass" : "fail"}">${l}</span>`)
+        .join("\n");
+    }
+
+    const SHIPPED_BEDTIME = "Itni raat tak jaag rahe ho? Kal kaam nahi hai kya?";
+    const REWRITTEN = "Itni raat tak jaag rahe ho? Kal running pe nahi jana?";
+
+    const disk = new Map([["settings", {
+      language: "hi", appearance: "classic", paused: false,
+      enabled: { greeting: true, water: true, breakfast: true, lunch: true, dinner: true,
+                 breaks: true, posture: true, battery: true, charger: true, screenTime: true,
+                 bedtime: true, call: true, festival: true, custom: true,
+                 weather: false, birthday: false },
+      intervals: { water: 5, breaks: 60, posture: 30, screenTime: 120 },
+      quietHours: { enabled: false, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 }, bedtimeAt: { hour: 23, minute: 0 },
+      breakfastAt: { hour: 9, minute: 30 }, lunchAt: { hour: 13, minute: 30 },
+      dinnerAt: { hour: 20, minute: 30 },
+      idleSkipMinutes: 10, showTranslation: true, fallbackToNotification: true,
+      launchAtLogin: false, birthday: null, customReminders: [], onboarded: true,
+    }]]);
+
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => Math.floor(Math.random() * 1e9),
+      unregisterCallback: () => {},
+      convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        switch (cmd) {
+          case "plugin:store|load":
+          case "plugin:store|get_store":
+            return 1;
+          case "plugin:store|get": {
+            const exists = disk.has(args.key);
+            return [exists ? disk.get(args.key) : null, exists];
+          }
+          case "plugin:store|set":
+            disk.set(args.key, args.value);
+            return null;
+          case "plugin:event|listen":
+            return Math.floor(Math.random() * 1e9);
+          default:
+            return null;
+        }
+      },
+    };
+
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    document.getElementById("app").append(...parsed.body.children);
+    document.querySelectorAll("#app script").forEach((n) => n.remove());
+
+    const { loadSettings, overrideKey } = await import("/src/store.ts");
+    const { lineFor, languageOf } = await import("/src/copy.ts");
+    await import("/src/settings.ts");
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Typing saves through a 450ms debounce, so a check that reads the fake disk
+    // has to outwait it. Anything shorter tests the debounce, not the save.
+    const settled = () => new Promise((r) => setTimeout(r, 750));
+
+    /** The editable box in the bedtime row. */
+    function bedtimeBox() {
+      const row = [...document.querySelectorAll("#app .reminder")].find((r) =>
+        r.querySelector(".reminder-label")?.textContent?.startsWith("Time for bed"));
+      return row?.querySelector("textarea.reminder-line");
+    }
+    function bedtimeReset() {
+      return bedtimeBox()?.parentElement?.querySelector(".reminder-reset");
+    }
+
+    const box = bedtimeBox();
+    check("bedtime line is an editable box", box instanceof HTMLTextAreaElement);
+    check("box starts at the shipped line", box?.value === SHIPPED_BEDTIME, box?.value);
+    check("reset is hidden with no rewrite", bedtimeReset()?.hidden === true);
+
+    // --- Typing a new line ---------------------------------------------------
+    box.value = REWRITTEN;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+
+    const key = overrideKey("hi", "bedtime");
+    check("rewrite reached disk without leaving the field",
+      disk.get("settings")?.messageOverrides?.[key] === REWRITTEN,
+      JSON.stringify(disk.get("settings")?.messageOverrides));
+    check("reset appears once a rewrite exists", bedtimeReset()?.hidden === false);
+
+    // --- The overlay must deliver the rewrite -------------------------------
+    let loaded = await loadSettings();
+    check("copy resolver returns the rewrite",
+      lineFor(loaded, languageOf(loaded), "bedtime") === REWRITTEN,
+      lineFor(loaded, languageOf(loaded), "bedtime"));
+    check("other lines untouched",
+      lineFor(loaded, languageOf(loaded), "water") === "Paani peeke aao. Bottle bhari hai na?",
+      lineFor(loaded, languageOf(loaded), "water"));
+
+    // --- A rewrite belongs to its language ----------------------------------
+    const tamil = { ...loaded, language: "ta" };
+    check("rewrite does not leak into another language",
+      lineFor(tamil, languageOf(tamil), "bedtime") === "Innum thoongaliya? Naalaikku velai illaya?",
+      lineFor(tamil, languageOf(tamil), "bedtime"));
+
+    // --- Typing the shipped wording back stores nothing ---------------------
+    box.value = SHIPPED_BEDTIME;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    check("retyping the original stores no override",
+      disk.get("settings")?.messageOverrides?.[key] === undefined,
+      JSON.stringify(disk.get("settings")?.messageOverrides));
+
+    // --- Clearing the box is the reset --------------------------------------
+    box.value = REWRITTEN;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    box.value = "   ";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    check("a blank box drops the override rather than silencing her",
+      disk.get("settings")?.messageOverrides?.[key] === undefined,
+      JSON.stringify(disk.get("settings")?.messageOverrides));
+
+    box.dispatchEvent(new Event("blur", { bubbles: false }));
+    await settled();
+    check("blur restores the shipped line in the field", box.value === SHIPPED_BEDTIME, box.value);
+
+    // --- The Reset button ---------------------------------------------------
+    box.value = REWRITTEN;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    bedtimeReset().click();
+    await settled();
+    check("Reset clears the stored rewrite",
+      disk.get("settings")?.messageOverrides?.[key] === undefined,
+      JSON.stringify(disk.get("settings")?.messageOverrides));
+    check("Reset puts her words back in the box", box.value === SHIPPED_BEDTIME, box.value);
+    check("Reset hides itself", bedtimeReset()?.hidden === true);
+
+    // --- A too-long paste is truncated, not rejected ------------------------
+    box.value = "x".repeat(400);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    const stored = disk.get("settings")?.messageOverrides?.[key] ?? "";
+    check("maxlength keeps a long paste bounded", stored.length <= 180, `${stored.length} chars`);
+
+    // --- Enter commits instead of inserting a newline -----------------------
+    check("box is single-row", box.rows === 1, String(box.rows));
+
+    // --- The user's own reminders are not editable here ---------------------
+    const customRow = [...document.querySelectorAll("#app .reminder")].find((r) =>
+      r.querySelector(".reminder-label")?.textContent?.startsWith("Your own reminder"));
+    check("the custom row has no line box",
+      customRow?.querySelector("textarea") === null || customRow?.querySelector("textarea") === undefined);
+
+    // --- Snoozable reminders are flagged in the list ------------------------
+    const flagged = [...document.querySelectorAll("#app .reminder")]
+      .filter((r) => r.querySelector(".reminder-flag"))
+      .map((r) => r.querySelector(".reminder-label").textContent.replace(" can be postponed", ""));
+    check("12 reminders offer postponing", flagged.length === 12, `${flagged.length}: ${flagged.join(", ")}`);
+    check("gym is postponable", flagged.some((l) => l.startsWith("Gym")));
+    check("birthday is not postponable", !flagged.some((l) => l.startsWith("Birthday")));
+    check("charger is not postponable", !flagged.some((l) => l.startsWith("Charger")));
+    check("bedtime is postponable", flagged.some((l) => l.startsWith("Time for bed")));
+
+    lines.push("");
+    lines.push(failures === 0 ? "PASS  all override checks" : `FAIL  ${failures} check(s) failed`);
+    out.innerHTML = lines
+      .map((l) => `<span class="${l.startsWith("FAIL") ? "fail" : "pass"}">${l}</span>`)
+      .join("\n");
+  </script>
+</body>
+</html>

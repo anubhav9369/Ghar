@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ghar</title>
+    <link rel="stylesheet" href="/src/styles/overlay.css" />
+  </head>
+  <body>
+    <!--
+      The window is a transparent 460x300 rectangle pinned to the top of the
+      screen. The transparent window is click-through while hidden and becomes
+      interactive only for the few seconds that she and the dismiss button are
+      visible.
+    -->
+    <div class="stage" id="stage" data-phase="rest">
+      <div class="ledge" id="ledge">
+        <div class="portrait" id="portrait"></div>
+      </div>
+
+      <div class="bubble" id="bubble" role="status" aria-live="polite">
+        <p class="line" id="line" lang="hi-Latn"></p>
+        <p class="translation" id="translation"></p>
+        <!--
+          Actions appear only for reminders that ask you to do something, and the
+          banner waits far longer when they are showing. Informational ones
+          (birthday, charger connected) keep the short read and the close button.
+        -->
+        <div class="actions" id="actions" hidden>
+          <button class="action" id="snooze" type="button">Remind in 10 min</button>
+          <button class="action action--primary" id="acknowledge" type="button">OK</button>
+        </div>
+        <button class="dismiss" id="dismiss" type="button" aria-label="Dismiss this reminder">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/overlay.ts"></script>
+  </body>
+</html>

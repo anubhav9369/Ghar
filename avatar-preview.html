@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ghar avatar family preview</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 42px; color: #f4eee6; background: #171310; }
+    header { max-width: 780px; margin-bottom: 28px; }
+    h1 { margin: 0 0 8px; font-size: 30px; }
+    header p { margin: 0; color: #b9ada2; line-height: 1.5; }
+    #grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+    article { overflow: hidden; border: 1px solid #3b312a; border-radius: 18px; background: #231d19; }
+    .art { height: 220px; display: grid; place-items: end center; overflow: hidden; background: radial-gradient(circle at 50% 35%, #44362c, #1b1511 72%); }
+    .art svg { width: 100%; height: 100%; }
+    .copy { padding: 13px 14px 15px; }
+    h2 { margin: 0; font-size: 14px; }
+    small { display: block; margin-top: 3px; color: #a99c91; font-size: 11px; }
+    .personality { margin: 9px 0 0; min-height: 34px; color: #cabfb6; font-size: 11px; line-height: 1.45; }
+    @media (max-width: 900px) { #grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Ghar · Indian mom avatar family</h1>
+    <p>Ten vector prototypes sharing one face, camera, proportions and lighting system. These define the silhouettes and accessories for the final 3D renders.</p>
+  </header>
+  <main id="grid"></main>
+  <script type="module" src="/src/avatar-preview.ts"></script>
+</body>
+</html>

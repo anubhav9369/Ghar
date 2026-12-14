@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>shot</title>
+</head>
+<body>
+  <script type="module">
+    const disk = new Map([["settings", {
+      language: "hi", appearance: "classic", paused: false,
+      enabled: { greeting: true, water: true, breakfast: true, lunch: true, dinner: true,
+                 breaks: true, posture: true, battery: true, charger: true, screenTime: true,
+                 bedtime: true, call: true, festival: true, custom: true,
+                 weather: false, birthday: false },
+      intervals: { water: 20, breaks: 60, posture: 30, screenTime: 120 },
+      quietHours: { enabled: true, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 }, bedtimeAt: { hour: 23, minute: 0 },
+      breakfastAt: { hour: 9, minute: 30 }, lunchAt: { hour: 13, minute: 30 },
+      dinnerAt: { hour: 20, minute: 30 },
+      idleSkipMinutes: 10, showTranslation: true, fallbackToNotification: true,
+      launchAtLogin: false, birthday: null, customReminders: [],
+      // One line already rewritten, so the Reset affordance is in the shot.
+      messageOverrides: { "hi:bedtime": "Itni raat tak jaag rahe ho? Kal running pe nahi jana?" },
+      onboarded: true,
+    }]]);
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => Math.floor(Math.random() * 1e9),
+      unregisterCallback: () => {}, convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        if (cmd === "plugin:store|load" || cmd === "plugin:store|get_store") return 1;
+        if (cmd === "plugin:store|get") return [disk.get(args.key) ?? null, disk.has(args.key)];
+        if (cmd === "plugin:store|set") { disk.set(args.key, args.value); return null; }
+        if (cmd === "plugin:event|listen") return Math.floor(Math.random() * 1e9);
+        return null;
+      },
+    };
+
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    for (const link of parsed.head.querySelectorAll("link[rel=stylesheet]")) {
+      const loaded = new Promise((r) => {
+        link.addEventListener("load", r, { once: true });
+        link.addEventListener("error", r, { once: true });
+      });
+      document.head.append(link);
+      await loaded;
+    }
+
+    // Mount into <body> rather than a wrapper: settings.css lays the window out
+    // from the body down, and an extra div collapses the whole page.
+    for (const node of [...parsed.body.children]) {
+      if (node.tagName !== "SCRIPT") document.body.append(node);
+    }
+    await import("/src/settings.ts");
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Force the requested appearance: headless Chrome's own preference is not
+    // dependable, and these are the shipped declarations either way.
+    const scheme = new URL(location.href).searchParams.get("scheme") ?? "light";
+    const light = [], dark = [];
+    for (const sheet of document.styleSheets) {
+      let rules; try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of rules) {
+        if (rule.media?.mediaText?.includes("prefers-color-scheme: dark")) {
+          for (const inner of rule.cssRules) dark.push(inner.cssText);
+        } else if (rule.selectorText === ":root") light.push(rule.cssText);
+      }
+    }
+    const style = document.createElement("style");
+    style.textContent = (scheme === "dark" ? dark : light).join("\n");
+    document.head.append(style);
+    document.documentElement.style.colorScheme = scheme;
+
+    /*
+     * ?at=footer drops the panels and keeps only the footer lines.
+     *
+     * Scrolling a 2600px page to its end inside headless Chrome proved
+     * unreliable, and the footer's own rendering (font, colour, spacing) does not
+     * depend on what sits above it, so removing the panels is a faithful way to
+     * look at it.
+     */
+    const at = new URL(location.href).searchParams.get("at") ?? "reminders";
+    const list = document.getElementById("reminder-list");
+    if (at === "footer") {
+      document.querySelectorAll("main > section").forEach((n) => n.remove());
+    } else if (at === "timing") {
+      // Keep only the Timing panel, and put bedtime inside quiet hours so the
+      // clash warning is in the frame.
+      const timing = document.getElementById("bedtime")?.closest("section");
+      document.querySelectorAll("main > section").forEach((n) => {
+        if (n !== timing) n.remove();
+      });
+      const bedtime = document.getElementById("bedtime");
+      bedtime.value = "00:30";
+      bedtime.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 300));
+    } else {
+      const scroller = list?.closest("main") ?? document.scrollingElement;
+      if (scroller && list) scroller.scrollTop = Math.max(0, list.offsetTop - 60);
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  </script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ghar · quiet-hours clash warning</title>
+  <style>
+    body{margin:0;padding:20px;background:#12100e;color:#eee;
+      font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+    h1{font:600 15px/1.4 -apple-system,system-ui;margin:0 0 12px}
+    #out{white-space:pre-wrap}.pass{color:#6ee7a8}.fail{color:#ff8f8f}
+    #app{position:fixed;left:-9999px;top:0;width:620px}
+  </style>
+</head>
+<body>
+  <h1>Warning when quiet hours swallow a reminder</h1>
+  <div id="out">running…</div>
+  <div id="app"></div>
+  <script type="module">
+    /*
+     * A bedtime of 00:30 inside a 23:30 - 07:00 quiet window can never fire, and
+     * nothing in the window used to say so. This drives the real settings UI and
+     * checks the warning appears, names the right reminders, and goes away again.
+     */
+    const out = document.getElementById("out");
+    const lines = [];
+    let failures = 0;
+    function check(name, ok, detail = "") {
+      if (!ok) failures += 1;
+      lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+      out.innerHTML = lines
+        .map((l) => `<span class="${l.startsWith("PASS") ? "pass" : "fail"}">${l}</span>`)
+        .join("\n");
+    }
+
+    const disk = new Map([["settings", {
+      language: "hi", appearance: "classic", paused: false,
+      enabled: { greeting: true, water: true, breakfast: true, lunch: true, dinner: true,
+                 breaks: true, posture: true, battery: true, charger: true, screenTime: true,
+                 bedtime: true, call: true, festival: true, custom: true,
+                 weather: false, birthday: false },
+      intervals: { water: 20, breaks: 60, posture: 30, screenTime: 120 },
+      quietHours: { enabled: false, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 },
+      // Exactly what the user set.
+      bedtimeAt: { hour: 0, minute: 30 },
+      breakfastAt: { hour: 9, minute: 0 }, lunchAt: { hour: 14, minute: 0 },
+      dinnerAt: { hour: 21, minute: 0 },
+      idleSkipMinutes: 10, showTranslation: true, fallbackToNotification: true,
+      launchAtLogin: true, birthday: null, customReminders: [],
+      messageOverrides: {}, onboarded: true,
+    }]]);
+
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => Math.floor(Math.random() * 1e9),
+      unregisterCallback: () => {},
+      convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        if (cmd === "plugin:store|load" || cmd === "plugin:store|get_store") return 1;
+        if (cmd === "plugin:store|get") return [disk.get(args.key) ?? null, disk.has(args.key)];
+        if (cmd === "plugin:store|set") { disk.set(args.key, args.value); return null; }
+        if (cmd === "plugin:event|listen") return Math.floor(Math.random() * 1e9);
+        return null;
+      },
+    };
+
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    document.getElementById("app").append(...parsed.body.children);
+    document.querySelectorAll("#app script").forEach((n) => n.remove());
+    await import("/src/settings.ts");
+    await new Promise((r) => setTimeout(r, 200));
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const warn = document.getElementById("quiet-conflict");
+    const quietToggle = document.getElementById("quiet-enabled");
+    const bedtime = document.getElementById("bedtime");
+    const setTime = async (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(300);
+    };
+
+    check("bedtime loaded as 00:30", bedtime.value === "00:30", bedtime.value);
+    check("no warning while quiet hours are off", warn.hidden === true);
+
+    // Turn quiet hours on: 00:30 is now inside 23:30 - 07:00.
+    quietToggle.checked = true;
+    quietToggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(350);
+
+    check("warning appears", warn.hidden === false);
+    check("it names the bedtime reminder",
+      warn.textContent.includes("Time for bed") && warn.textContent.includes("00:30"),
+      warn.textContent);
+    check("it explains the consequence",
+      warn.textContent.includes("never arrive"), warn.textContent);
+    check("it does not accuse the daytime reminders",
+      !warn.textContent.includes("Lunch") && !warn.textContent.includes("Dinner"),
+      warn.textContent);
+
+    // Morning hello at 09:00 is outside 23:30 - 07:00, so it must stay clear.
+    check("morning hello is not flagged", !warn.textContent.includes("Morning hello"));
+
+    // Move bedtime out of the window: the warning must clear.
+    await setTime(bedtime, "22:45");
+    check("moving the time clears the warning", warn.hidden === true, warn.textContent);
+
+    // Put it back, then narrow the quiet window instead.
+    await setTime(bedtime, "00:30");
+    check("warning returns", warn.hidden === false);
+    await setTime(document.getElementById("quiet-start"), "01:00");
+    check("narrowing quiet hours clears it too", warn.hidden === true, warn.textContent);
+
+    // A reminder that is switched off cannot be swallowed.
+    await setTime(document.getElementById("quiet-start"), "23:30");
+    check("warning returns again", warn.hidden === false);
+    const bedtimeRow = [...document.querySelectorAll("#app .reminder")].find((r) =>
+      r.querySelector(".reminder-label")?.textContent?.startsWith("Time for bed"));
+    const bedtimeSwitch = bedtimeRow.querySelector("input.switch");
+    bedtimeSwitch.checked = false;
+    bedtimeSwitch.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(300);
+    check("switching the reminder off clears the warning", warn.hidden === true, warn.textContent);
+
+    // Several clashes at once should read as one sentence, not five.
+    bedtimeSwitch.checked = true;
+    bedtimeSwitch.dispatchEvent(new Event("change", { bubbles: true }));
+    await setTime(document.getElementById("morning"), "06:00");
+    check("two clashes are listed together",
+      warn.textContent.includes("Morning hello") && warn.textContent.includes("Time for bed"),
+      warn.textContent);
+    check("plural reads correctly",
+      warn.textContent.includes("fall inside") && warn.textContent.includes("they will never"),
+      warn.textContent);
+
+    lines.push("");
+    lines.push(failures === 0 ? "PASS  all checks" : `FAIL  ${failures} check(s) failed`);
+    out.innerHTML = lines
+      .map((l) => `<span class="${l.startsWith("FAIL") ? "fail" : "pass"}">${l}</span>`)
+      .join("\n");
+  </script>
+</body>
+</html>

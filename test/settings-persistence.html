@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ghar · settings persistence test</title>
+  <style>
+    body{margin:0;padding:20px;background:#12100e;color:#eee;
+      font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+    h1{font:600 15px/1.4 -apple-system,system-ui;margin:0 0 12px}
+    #out{white-space:pre-wrap}
+    .pass{color:#6ee7a8}.fail{color:#ff8f8f}
+    #app{position:fixed;left:-9999px;top:0;width:640px}
+  </style>
+</head>
+<body>
+  <h1>Settings persistence</h1>
+  <div id="out">running…</div>
+  <!-- The real Settings markup is mounted offscreen so src/settings.ts runs unmodified. -->
+  <div id="app"></div>
+
+  <script type="module">
+    /*
+     * Drives the real Settings module against a stubbed Tauri bridge.
+     *
+     * The bug this guards against: interval fields only saved on `change`, so a
+     * typed value was silently lost when the window was closed without blurring.
+     * A stub is used because the assertion is about *our* debounce and flush
+     * logic, not about the store plugin's disk writes.
+     */
+    const out = document.getElementById("out");
+    const lines = [];
+    let failures = 0;
+
+    function check(name, condition, detail = "") {
+      if (!condition) failures += 1;
+      lines.push(`${condition ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+      out.innerHTML = lines
+        .map((line) => `<span class="${line.startsWith("PASS") ? "pass" : "fail"}">${line}</span>`)
+        .join("\n");
+    }
+
+    // --- Stub bridge ---------------------------------------------------------
+    const disk = new Map();        // what a real store file would contain
+    let saveCount = 0;
+
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (callback) => {
+        const id = Math.floor(Math.random() * 1e9);
+        window[`_cb_${id}`] = callback;
+        return id;
+      },
+      unregisterCallback: () => {},
+      convertFileSrc: (path) => path,
+      async invoke(cmd, args = {}) {
+        switch (cmd) {
+          case "plugin:store|load":
+          case "plugin:store|get_store":
+            return 1;
+          case "plugin:store|get": {
+            const exists = disk.has(args.key);
+            return [exists ? disk.get(args.key) : null, exists];
+          }
+          case "plugin:store|set":
+            disk.set(args.key, args.value);
+            return null;
+          case "plugin:store|save":
+            saveCount += 1;
+            return null;
+          case "plugin:event|listen":
+            return Math.floor(Math.random() * 1e9);
+          case "plugin:event|emit":
+          case "plugin:event|unlisten":
+            return null;
+          // Our own commands: sync_settings, set_paused, quit, etc.
+          default:
+            return null;
+        }
+      },
+    };
+
+    const settled = () => new Promise((r) => setTimeout(r, 60));
+    const waitFor = (ms) => new Promise((r) => setTimeout(r, ms));
+    const stored = () => disk.get("settings") ?? {};
+
+    // --- Mount the real Settings UI -----------------------------------------
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    document.getElementById("app").append(...parsed.body.children);
+    // Drop the copied <script> tag; the module is imported explicitly below.
+    document.querySelectorAll("#app script").forEach((node) => node.remove());
+
+    await import("/src/settings.ts");
+    await settled();
+
+    const water = document.querySelector('input[aria-label="Drink water interval in minutes"]');
+    check("water interval field exists", Boolean(water));
+    if (!water) throw new Error("no water field");
+
+    // --- 1. Typing alone must persist, with no blur and no Enter -------------
+    disk.clear();
+    water.value = "20";
+    water.dispatchEvent(new Event("input", { bubbles: true }));
+    check("not written instantly (debounced)", stored().intervals?.water !== 20);
+
+    await waitFor(700);
+    check(
+      "typed value saved without blur",
+      stored().intervals?.water === 20,
+      `stored water=${stored().intervals?.water}`,
+    );
+
+    // --- 2. Leaving the window must flush a pending edit --------------------
+    disk.clear();
+    water.value = "35";
+    water.dispatchEvent(new Event("input", { bubbles: true }));
+    window.dispatchEvent(new Event("blur"));
+    await waitFor(120);
+    check(
+      "pending edit flushed on window blur",
+      stored().intervals?.water === 35,
+      `stored water=${stored().intervals?.water}`,
+    );
+
+    // --- 3. Out-of-range input must be clamped on blur, not silently kept ---
+    water.value = "2";
+    water.dispatchEvent(new Event("input", { bubbles: true }));
+    water.dispatchEvent(new Event("blur"));
+    await waitFor(200);
+    check(
+      "below-minimum value clamped to 5",
+      water.value === "5" && stored().intervals?.water === 5,
+      `field=${water.value} stored=${stored().intervals?.water}`,
+    );
+
+    // --- 4. A save actually reached the store ------------------------------
+    check("store.save() was called", saveCount > 0, `saves=${saveCount}`);
+
+    lines.push("");
+    lines.push(failures === 0 ? "PASS  all persistence checks" : `FAIL  ${failures} check(s) failed`);
+    out.innerHTML = lines
+      .map((line) => `<span class="${line.startsWith("FAIL") ? "fail" : "pass"}">${line}</span>`)
+      .join("\n");
+  </script>
+</body>
+</html>

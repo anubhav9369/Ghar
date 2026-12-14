@@ -1,0 +1,67 @@
+[package]
+name = "ghar"
+version = "0.4.3"
+description = "Gentle reminders from someone who cares."
+authors = ["Anubhav Verma"]
+edition = "2021"
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name, which
+# otherwise collides on Windows. See rust-lang/cargo#8519.
+name = "ghar_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.6.3", features = [] }
+
+[dependencies]
+# `macos-private-api` is required by `macOSPrivateApi: true` in tauri.conf.json,
+# which is what makes a genuinely transparent window possible on macOS.
+tauri = { version = "=2.11.5", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-opener = "=2.5.5"
+tauri-plugin-notification = "=2.4.0"
+tauri-plugin-store = "=2.4.5"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+chrono = "=0.4.45"
+
+# Battery level and charging state, one API across macOS/Windows/Linux.
+starship-battery = "=0.11.1"
+
+# Seconds since the last keyboard/mouse input, so she does not nag an empty desk.
+user-idle = "=0.6.0"
+
+# Launch at login is desktop-only; mobile targets have no equivalent.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-autostart = "=2.5.1"
+
+# Tauri's generic `show()` uses normal window ordering. A menu-bar accessory app
+# is not the active application, so macOS may keep that window behind/ordered
+# out. `NSWindow::orderFrontRegardless()` reveals it without stealing focus.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "NSWindow",
+  "NSPanel",
+  "NSResponder",
+] }
+# Re-classing the overlay window as an NSPanel needs the raw runtime. See
+# `make_nonactivating_panel` in overlay.rs for why that is the only thing which
+# gets her onto another app's fullscreen Space.
+objc2 = "=0.6.4"
+# macOS throttles background apps ("App Nap"), which stretches a sleeping thread
+# well past the interval it asked for. A reminder app cannot afford that, so it
+# takes out an activity assertion. See `keep_awake` in lib.rs.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "NSProcessInfo",
+  "NSString",
+] }
+
+# Read the optimization guideline for more details:
+# https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

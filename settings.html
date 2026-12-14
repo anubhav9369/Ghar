@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ghar Settings</title>
+    <link rel="stylesheet" href="/src/styles/settings.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="identity">
+        <!-- The brand mark is the house, not the character. -->
+        <div class="brand-mark" id="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1>Ghar</h1>
+          <p class="subtitle" id="subtitle">Someone's looking out for you.</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="autosave-hint">Changes save automatically</span>
+        <button class="ghost" id="preview" type="button">Say something now</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel">
+        <h2>Her voice</h2>
+
+        <div class="row">
+          <label for="language">Language</label>
+          <select id="language"></select>
+        </div>
+
+        <div class="appearance-block">
+          <span class="field-label" id="appearance-label">Her mood</span>
+          <div
+            class="appearance-grid"
+            id="appearance-grid"
+            role="radiogroup"
+            aria-labelledby="appearance-label"
+          ></div>
+        </div>
+
+        <div class="row">
+          <label for="show-translation">Show English underneath</label>
+          <input type="checkbox" id="show-translation" class="switch" />
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Reminders</h2>
+        <p class="hint">
+          Click any line to put it in your own words. Clear the box to get hers
+          back. Intervals are in minutes, and she never sends two reminders within
+          five minutes of each other whatever these say.
+        </p>
+        <p class="hint">
+          The ones marked <em>can be postponed</em> wait for an answer and offer
+          <strong>Remind in 10 min</strong>. The rest fade on their own.
+        </p>
+        <div id="reminder-list" class="reminder-list"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Your own reminders</h2>
+        <p class="hint">
+          In your words, in your language. She will read them out as written.
+          Choose <strong>every</strong> for something that repeats, or
+          <strong>at</strong> for a one-off like a meeting.
+        </p>
+        <div id="custom-list" class="custom-list"></div>
+        <form class="custom-form" id="custom-form">
+          <input
+            type="text"
+            id="custom-message"
+            maxlength="120"
+            placeholder="Dawai le li? / Team meeting hai"
+            aria-label="Reminder text"
+          />
+          <select id="custom-mode" aria-label="How this reminder repeats">
+            <option value="every" selected>every</option>
+            <option value="at">at</option>
+          </select>
+          <input
+            type="number"
+            id="custom-every"
+            min="5"
+            max="1440"
+            value="120"
+            aria-label="Repeat every, in minutes"
+          />
+          <input type="time" id="custom-at" value="15:00" aria-label="Time of day" hidden />
+          <button type="submit" class="primary">Add</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <h2>Timing</h2>
+
+        <div class="row">
+          <label for="birthday">
+            Birthday
+            <span class="sublabel">kept only on this machine</span>
+          </label>
+          <input type="date" id="birthday" />
+        </div>
+
+        <div class="row">
+          <label for="morning">
+            Good morning, not before
+            <span class="sublabel">
+              she says it the first time you're at the Mac after this
+            </span>
+          </label>
+          <input type="time" id="morning" />
+        </div>
+
+        <div class="row">
+          <label for="breakfast">Breakfast at</label>
+          <input type="time" id="breakfast" />
+        </div>
+
+        <div class="row">
+          <label for="lunch">Lunch at</label>
+          <input type="time" id="lunch" />
+        </div>
+
+        <div class="row">
+          <label for="dinner">Dinner at</label>
+          <input type="time" id="dinner" />
+        </div>
+
+        <div class="row">
+          <label for="gym">Gym at</label>
+          <input type="time" id="gym" />
+        </div>
+
+        <div class="row">
+          <label for="bedtime">Tell me to sleep at</label>
+          <input type="time" id="bedtime" />
+        </div>
+
+        <div class="row">
+          <label for="quiet-enabled">Stay quiet overnight</label>
+          <input type="checkbox" id="quiet-enabled" class="switch" />
+        </div>
+
+        <!--
+          Only shown while "Stay quiet overnight" is on. Two greyed-out time
+          fields with nothing to set is just clutter.
+        -->
+        <div class="row indent" id="quiet-start-row">
+          <label for="quiet-start">Quiet from</label>
+          <input type="time" id="quiet-start" />
+        </div>
+
+        <div class="row indent" id="quiet-end-row">
+          <label for="quiet-end">Quiet until</label>
+          <input type="time" id="quiet-end" />
+        </div>
+
+        <!--
+          Quiet hours beat everything, so a time set inside them never fires. That
+          is easy to do by accident with a late bedtime and impossible to work out
+          from the two controls on their own.
+        -->
+        <p class="conflict" id="quiet-conflict" role="status" hidden></p>
+
+        <div class="row">
+          <label for="idle-skip">
+            Skip reminders after I'm away this long
+            <span class="sublabel">minutes, 0 to always remind</span>
+          </label>
+          <input type="number" id="idle-skip" min="0" max="180" step="5" />
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>App</h2>
+
+        <div class="row">
+          <label for="paused">Pause all reminders</label>
+          <input type="checkbox" id="paused" class="switch" />
+        </div>
+
+        <div class="row">
+          <label for="launch-at-login">
+            Start Ghar automatically
+            <span class="sublabel">
+              so she is there after a restart, without opening the app yourself
+            </span>
+          </label>
+          <input type="checkbox" id="launch-at-login" class="switch" />
+        </div>
+
+        <div class="row">
+          <label for="also-notify">
+            Also send a system notification
+            <span class="sublabel">optional second copy, alongside Maa</span>
+          </label>
+          <input type="checkbox" id="also-notify" class="switch" />
+        </div>
+
+        <div class="row">
+          <label for="fallback">
+            Use a system notification when she can't appear
+            <span class="sublabel">only if Maa's own window fails to open</span>
+          </label>
+          <input type="checkbox" id="fallback" class="switch" />
+        </div>
+
+        <div class="row">
+          <label>
+            Activity log
+            <span class="sublabel">what she sent, and anything she could not</span>
+          </label>
+          <button id="reveal-log" type="button">Show</button>
+        </div>
+
+        <div class="row">
+          <label>Quit Ghar</label>
+          <button class="danger" id="quit" type="button">Quit</button>
+        </div>
+      </section>
+
+      <p class="footer-note">
+        Everything stays on this machine. Ghar has no account, no analytics and no
+        network calls.
+      </p>
+      <p class="footer-note">
+        Made and designed by Anubhav, so someone is always there to take care.
+      </p>
+    </main>
+
+    <p class="saved" id="saved" role="status" aria-live="polite"></p>
+
+    <script type="module" src="/src/settings.ts"></script>
+  </body>
+</html>

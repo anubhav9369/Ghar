@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		Merged into the generated Info.plist by the Tauri bundler.
+
+		App Nap throttles background threads in apps with no visible window, which
+		is every moment of Ghar's life between reminders. `keep_awake` in lib.rs
+		takes out a runtime activity assertion for the same reason; this key is the
+		declarative half, and reports differ on which one macOS honours, so Ghar
+		does both.
+	-->
+	<key>LSAppNapIsDisabled</key>
+	<true/>
+</dict>
+</plist>

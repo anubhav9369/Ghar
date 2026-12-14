@@ -1,0 +1,391 @@
+/*
+ * The character overlay.
+ *
+ * Non-obvious constraints this file works around:
+ *   - The window is transparent, so *nothing* may paint a background on
+ *     html/body or the whole rectangle turns into a grey slab.
+ *   - The window is 460x370 but she only occupies a fraction of it. The stage
+ *     itself paints nothing; only the portrait and bubble accept pointer events.
+ *   - Everything animates from the top edge downward, so she emerges from the
+ *     bezel instead of fading in mid-air.
+ */
+
+:root {
+  /* Match the 240:220 character viewBox closely. The previous 168x116 ledge
+     forced the portrait to fill by width and cropped the top of every bun. */
+  --ledge-width: 188px;
+  --ledge-height: 176px;
+  --radius-card: 16px;
+
+  /* Light appearance, tuned against macOS's own notification material. */
+  --card: rgba(250, 249, 247, 0.72);
+  --card-edge: rgba(0, 0, 0, 0.07);
+  --card-sheen: rgba(255, 255, 255, 0.6);
+  --ink: #1c1a17;
+  --ink-soft: rgba(28, 26, 23, 0.56);
+  --dismiss-bg: rgba(120, 112, 104, 0.16);
+  --dismiss-bg-hover: rgba(120, 112, 104, 0.28);
+  --dismiss-ink: rgba(28, 26, 23, 0.66);
+
+  /*
+   * Action buttons, matching the material AppKit uses inside a banner. "OK" is
+   * the brighter of the two: on frosted glass, opacity is the only hierarchy
+   * available, so the default action has to be the more opaque one.
+   */
+  --action-line: rgba(0, 0, 0, 0.08);
+  --action-bg: rgba(255, 255, 255, 0.34);
+  --action-bg-hover: rgba(255, 255, 255, 0.6);
+  --action-ink: rgba(28, 26, 23, 0.82);
+  --action-primary-bg: rgba(255, 255, 255, 0.74);
+  --action-primary-bg-hover: rgba(255, 255, 255, 0.92);
+
+  --enter: 420ms;
+  --exit: 320ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 0.55, 0.2);
+}
+
+/* Follow the system appearance the way a native banner does. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --card: rgba(38, 36, 34, 0.66);
+    --card-edge: rgba(255, 255, 255, 0.1);
+    --card-sheen: rgba(255, 255, 255, 0.1);
+    --ink: #f7f4f0;
+    --ink-soft: rgba(247, 244, 240, 0.6);
+    --dismiss-bg: rgba(255, 255, 255, 0.16);
+    --dismiss-bg-hover: rgba(255, 255, 255, 0.26);
+    --dismiss-ink: rgba(255, 255, 255, 0.78);
+
+    --action-line: rgba(255, 255, 255, 0.12);
+    --action-bg: rgba(255, 255, 255, 0.1);
+    --action-bg-hover: rgba(255, 255, 255, 0.18);
+    --action-ink: rgba(247, 244, 240, 0.9);
+    --action-primary-bg: rgba(255, 255, 255, 0.26);
+    --action-primary-bg-hover: rgba(255, 255, 255, 0.36);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  /* Load-bearing: any colour here defeats the transparent window. */
+  background: transparent;
+  overflow: hidden;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI",
+    Inter, system-ui, sans-serif;
+  /* The overlay is decorative chrome; selecting it makes no sense and looks broken. */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* No background, no pointer events: this is the click-through region. */
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * The ledge: a faux notch she leans out of. On a notched MacBook it sits under
+ * the real cutout and reads as continuous with it.
+ * ------------------------------------------------------------------------- */
+
+/*
+ * Pure black with no border and no ring, so on a notched Mac it continues the
+ * physical cutout and on every other display it reads as a Dynamic-Island-style
+ * shelf. Any outline here immediately makes it look like a floating web div.
+ */
+.ledge {
+  position: relative;
+  width: var(--ledge-width);
+  height: var(--ledge-height);
+  background: #000;
+  border-radius: 0 0 22px 22px;
+  overflow: hidden;
+  pointer-events: auto;
+  transform: translateY(calc(-1 * var(--ledge-height)));
+  transition: transform var(--exit) var(--ease-in);
+}
+
+/* Grounds the shelf against the desktop without drawing an edge. */
+.ledge::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -14px;
+  height: 14px;
+  background: radial-gradient(60% 100% at 50% 0%, rgba(0, 0, 0, 0.3), transparent 72%);
+  pointer-events: none;
+}
+
+.portrait {
+  position: absolute;
+  /* Keep a real margin around the full head. The SVG preserves its own aspect
+     ratio inside this box; production PNGs use contain with the same guides. */
+  inset: 4px 5px 0;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  display: grid;
+  place-items: end center;
+}
+
+.portrait .face {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Sprite-atlas mode: 4 columns x 2 rows. */
+.portrait--atlas {
+  background-size: 400% 200%;
+  background-position: 0% 0%;
+}
+
+/* ---------------------------------------------------------------------------
+ * The speech bubble.
+ * ------------------------------------------------------------------------- */
+
+/*
+ * Styled as a macOS notification, not a comic speech balloon: a single frosted
+ * material, no border, no tail, and a wide soft shadow doing the lifting. A 1px
+ * outline is what made this read as a web tooltip, so the only edge treatment is
+ * a hairline inner highlight along the top, which is how AppKit fakes depth.
+ */
+.bubble {
+  position: relative;
+  margin-top: 9px;
+  width: 344px; /* matches the width macOS uses for notification banners */
+  max-width: calc(100% - 24px);
+  padding: 13px 16px 14px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--card-edge),
+    0 1px 1px rgba(0, 0, 0, 0.06),
+    0 12px 34px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 var(--card-sheen);
+  backdrop-filter: blur(44px) saturate(180%);
+  -webkit-backdrop-filter: blur(44px) saturate(180%);
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+  transition:
+    opacity var(--exit) var(--ease-in),
+    transform var(--exit) var(--ease-in);
+}
+
+.line {
+  margin: 0;
+  padding-right: 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.006em;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.translation {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.36;
+  letter-spacing: -0.003em;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.translation:empty {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Actions.
+ *
+ * Separated from the text by a hairline rule rather than a gap, which is how
+ * AppKit divides a banner's body from its buttons. Right-aligned because the two
+ * labels are very different lengths and a split row would look lopsided.
+ * ------------------------------------------------------------------------- */
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin: 11px -16px -14px;
+  padding: 9px 12px 10px;
+  border-top: 0.5px solid var(--action-line);
+}
+
+.actions[hidden] {
+  display: none;
+}
+
+.action {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--action-bg);
+  color: var(--action-ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: -0.004em;
+  white-space: nowrap;
+  /* An arrow, not a hand: this is app chrome, not a web page. */
+  cursor: default;
+  transition: background 120ms ease;
+}
+
+.action:hover {
+  background: var(--action-bg-hover);
+}
+
+.action--primary {
+  background: var(--action-primary-bg);
+}
+
+.action--primary:hover {
+  background: var(--action-primary-bg-hover);
+}
+
+.action:focus-visible {
+  outline: 2px solid #4a8cff;
+  outline-offset: 1px;
+}
+
+.action:active {
+  transform: scale(0.97);
+}
+
+/*
+ * macOS keeps the close affordance hidden until the pointer is over the banner.
+ * Focus still reveals it so the button stays reachable from the keyboard.
+ */
+.dismiss {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dismiss-bg);
+  color: var(--dismiss-ink);
+  cursor: default;
+  opacity: 0;
+  transform: scale(0.9);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease,
+    background 120ms ease;
+}
+
+.bubble:hover .dismiss,
+.dismiss:focus-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.dismiss:hover {
+  background: var(--dismiss-bg-hover);
+}
+
+.dismiss:focus-visible {
+  outline: 2px solid #4a8cff;
+  outline-offset: 1px;
+}
+
+.dismiss svg {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+/* ---------------------------------------------------------------------------
+ * Phases. `data-phase` on .stage is the single source of visual truth, driven
+ * by the state machine in overlay.ts.
+ * ------------------------------------------------------------------------- */
+
+/* enter + show: she is out and readable. */
+.stage[data-phase="enter"] .ledge,
+.stage[data-phase="show"] .ledge {
+  transform: translateY(0);
+  transition: transform var(--enter) var(--ease-out);
+}
+
+.stage[data-phase="enter"] .bubble,
+.stage[data-phase="show"] .bubble {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--enter) var(--ease-out) 90ms,
+    transform var(--enter) var(--ease-out) 90ms;
+}
+
+/* A small settle bounce once she has arrived, for a bit of life. */
+.stage[data-phase="show"] .portrait {
+  animation: settle 2.8s ease-in-out 1;
+}
+
+@keyframes settle {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  12% {
+    transform: translateY(3px);
+  }
+  24% {
+    transform: translateY(0);
+  }
+}
+
+/* out + rest: fully retracted. */
+.stage[data-phase="out"] .ledge,
+.stage[data-phase="rest"] .ledge {
+  transform: translateY(calc(-1 * var(--ledge-height)));
+}
+
+.stage[data-phase="out"] .bubble,
+.stage[data-phase="rest"] .bubble {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.97);
+}
+
+/* Nothing in a retracted overlay should be clickable or focusable. */
+.stage[data-phase="out"] .bubble,
+.stage[data-phase="rest"] .bubble,
+.stage[data-phase="out"] .ledge,
+.stage[data-phase="rest"] .ledge {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledge,
+  .bubble {
+    transition-duration: 1ms !important;
+  }
+  .stage[data-phase="show"] .portrait {
+    animation: none;
+  }
+}

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>shot</title>
+  <style>
+    html,body{margin:0;height:100%}
+    /* A desktop-ish backdrop so the frosted material has something to blur. */
+    body{background:linear-gradient(150deg,#2b4a6f,#7a4f6d 55%,#c98b5e)}
+    #app{position:absolute;left:50%;top:0;width:460px;height:370px;transform:translateX(-50%)}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    const disk = new Map([["settings", {
+      language: "hi", appearance: "classic", paused: false,
+      enabled: { bedtime: true, water: true, greeting: true },
+      intervals: { water: 45, breaks: 60, posture: 90, screenTime: 120 },
+      quietHours: { enabled: false, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 }, bedtimeAt: { hour: 23, minute: 0 },
+      breakfastAt: { hour: 9, minute: 30 }, lunchAt: { hour: 13, minute: 30 },
+      dinnerAt: { hour: 20, minute: 30 },
+      idleSkipMinutes: 10, showTranslation: true, fallbackToNotification: true,
+      launchAtLogin: false, birthday: null, customReminders: [],
+      messageOverrides: {}, onboarded: true,
+    }]]);
+    const handlers = new Map(); const callbacks = new Map(); let nextId = 1;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback(fn) { const id = nextId++; callbacks.set(id, fn); return id; },
+      unregisterCallback: () => {}, convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        if (cmd === "plugin:store|load" || cmd === "plugin:store|get_store") return 1;
+        if (cmd === "plugin:store|get") return [disk.get(args.key) ?? null, disk.has(args.key)];
+        if (cmd === "plugin:store|set") { disk.set(args.key, args.value); return null; }
+        if (cmd === "plugin:event|listen") {
+          const l = handlers.get(args.event) ?? []; l.push(args.handler);
+          handlers.set(args.event, l); return nextId++;
+        }
+        return null;
+      },
+    };
+    const html = await (await fetch("/index.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    // The overlay's stylesheet lives in <head>; without it this renders as plain
+    // unstyled text and the screenshot proves nothing.
+    document.head.append(...parsed.head.querySelectorAll("link[rel=stylesheet]"));
+    document.getElementById("app").append(...parsed.body.children);
+    document.querySelectorAll("#app script").forEach((n) => n.remove());
+    await import("/src/overlay.ts");
+    await new Promise((r) => setTimeout(r, 400));
+
+    /*
+     * Headless Chrome will not emulate `prefers-color-scheme` from the command
+     * line, and its own default is not reliably light, so ?scheme= re-applies the
+     * shipped block for the requested appearance. The declarations come out of the
+     * loaded stylesheet, so this cannot drift from what ships.
+     */
+    const scheme = new URL(location.href).searchParams.get("scheme") ?? "light";
+    const light = [];
+    const dark = [];
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of rules) {
+        if (rule.media?.mediaText?.includes("prefers-color-scheme: dark")) {
+          for (const inner of rule.cssRules) dark.push(inner.cssText);
+        } else if (rule.selectorText === ":root") {
+          light.push(rule.cssText);
+        }
+      }
+    }
+    const wanted = scheme === "dark" ? dark : light;
+    if (!wanted.length) throw new Error(`no ${scheme} rules found`);
+    const style = document.createElement("style");
+    style.textContent = wanted.join("\n");
+    document.head.append(style);
+    document.documentElement.style.colorScheme = scheme;
+    await new Promise((r) => setTimeout(r, 150));
+    for (const h of handlers.get("ghar://reminder") ?? []) {
+      callbacks.get(h)?.({ event: "ghar://reminder", id: h, payload: { id: "bedtime" } });
+    }
+  </script>
+</body>
+</html>

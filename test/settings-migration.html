@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ghar · settings migration test</title>
+  <style>
+    body{margin:0;padding:20px;background:#12100e;color:#eee;
+      font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+    h1{font:600 15px/1.4 -apple-system,system-ui;margin:0 0 12px}
+    #out{white-space:pre-wrap}.pass{color:#6ee7a8}.fail{color:#ff8f8f}
+    #app{position:fixed;left:-9999px;top:0;width:640px}
+  </style>
+</head>
+<body>
+  <h1>Upgrading an old settings file</h1>
+  <div id="out">running…</div>
+  <div id="app"></div>
+
+  <script type="module">
+    /*
+     * Boots Settings against a document written by the previous version, which
+     * had a single `meal` interval and no mealtimes. Guards the upgrade path:
+     * new keys must appear with defaults, removed keys must not survive, and the
+     * user's own values must be preserved.
+     */
+    const out = document.getElementById("out");
+    const lines = [];
+    let failures = 0;
+
+    function check(name, ok, detail = "") {
+      if (!ok) failures += 1;
+      lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+      out.innerHTML = lines
+        .map((l) => `<span class="${l.startsWith("PASS") ? "pass" : "fail"}">${l}</span>`)
+        .join("\n");
+    }
+
+    // A real pre-upgrade document, including the user's edited values.
+    const legacy = {
+      language: "hi",
+      appearance: "classic",
+      paused: false,
+      enabled: { water: true, meal: true, breaks: true, posture: true, screenTime: true,
+                 greeting: true, battery: true, charger: true, bedtime: true, call: true,
+                 birthday: true, festival: true, custom: true, weather: false },
+      intervals: { water: 5, meal: 240, breaks: 60, posture: 30, screenTime: 120 },
+      quietHours: { enabled: true, start: { hour: 23, minute: 30 }, end: { hour: 7, minute: 0 } },
+      morningAt: { hour: 9, minute: 0 },
+      bedtimeAt: { hour: 23, minute: 0 },
+      idleSkipMinutes: 10,
+      showTranslation: true,
+      fallbackToNotification: true,
+      launchAtLogin: false,
+      birthday: null,
+      customReminders: [],
+      onboarded: true,
+    };
+
+    const disk = new Map([["settings", legacy]]);
+
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => Math.floor(Math.random() * 1e9),
+      unregisterCallback: () => {},
+      convertFileSrc: (p) => p,
+      async invoke(cmd, args = {}) {
+        switch (cmd) {
+          case "plugin:store|load":
+          case "plugin:store|get_store":
+            return 1;
+          case "plugin:store|get": {
+            const exists = disk.has(args.key);
+            return [exists ? disk.get(args.key) : null, exists];
+          }
+          case "plugin:store|set":
+            disk.set(args.key, args.value);
+            return null;
+          case "plugin:event|listen":
+            return Math.floor(Math.random() * 1e9);
+          default:
+            return null;
+        }
+      },
+    };
+
+    const html = await (await fetch("/settings.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    document.getElementById("app").append(...parsed.body.children);
+    document.querySelectorAll("#app script").forEach((n) => n.remove());
+
+    const { loadSettings } = await import("/src/store.ts");
+    await import("/src/settings.ts");
+    await new Promise((r) => setTimeout(r, 120));
+
+    const loaded = await loadSettings();
+
+    check("user's edited water interval preserved", loaded.intervals.water === 5,
+      `water=${loaded.intervals.water}`);
+    check("user's edited posture interval preserved", loaded.intervals.posture === 30,
+      `posture=${loaded.intervals.posture}`);
+    check("removed 'meal' interval dropped", !("meal" in loaded.intervals),
+      Object.keys(loaded.intervals).join(","));
+    check("breakfast time defaulted", loaded.breakfastAt?.hour === 9 && loaded.breakfastAt?.minute === 30,
+      JSON.stringify(loaded.breakfastAt));
+    check("lunch time defaulted", loaded.lunchAt?.hour === 13, JSON.stringify(loaded.lunchAt));
+    check("dinner time defaulted", loaded.dinnerAt?.hour === 20, JSON.stringify(loaded.dinnerAt));
+    check("gym time defaulted to 17:30",
+      loaded.gymAt?.hour === 17 && loaded.gymAt?.minute === 30, JSON.stringify(loaded.gymAt));
+    check("gym reminder on by default", loaded.enabled.gym === true);
+    check("morning became a floor, not an appointment",
+      loaded.morningAt?.hour === 9, "the user's own 09:00 is preserved: " + JSON.stringify(loaded.morningAt));
+    check("new meal reminders enabled by default",
+      loaded.enabled.breakfast === true && loaded.enabled.lunch === true && loaded.enabled.dinner === true);
+    check("removed 'meal' switch dropped", !("meal" in loaded.enabled));
+    check("weather stays off", loaded.enabled.weather === false);
+
+    // The three pickers must exist and be populated in the rendered UI.
+    for (const meal of ["breakfast", "lunch", "dinner"]) {
+      const field = document.getElementById(meal);
+      check(`${meal} time picker rendered`, Boolean(field) && /^\d{2}:\d{2}$/.test(field.value),
+        field ? field.value : "missing");
+    }
+
+    // Changing a mealtime must persist.
+    const lunch = document.getElementById("lunch");
+    lunch.value = "12:45";
+    lunch.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 250));
+    check("changed lunch time saved", disk.get("settings")?.lunchAt?.hour === 12
+      && disk.get("settings")?.lunchAt?.minute === 45,
+      JSON.stringify(disk.get("settings")?.lunchAt));
+
+    lines.push("");
+    lines.push(failures === 0 ? "PASS  all migration checks" : `FAIL  ${failures} check(s) failed`);
+    out.innerHTML = lines
+      .map((l) => `<span class="${l.startsWith("FAIL") ? "fail" : "pass"}">${l}</span>`)
+      .join("\n");
+  </script>
+</body>
+</html>

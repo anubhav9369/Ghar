@@ -1,0 +1,32 @@
+{
+  "name": "ghar",
+  "private": true,
+  "version": "0.4.3",
+  "type": "module",
+  "description": "A little home on your screen. Gentle reminders from someone who cares.",
+  "scripts": {
+    "avatars:sync": "node scripts/sync-avatar-assets.mjs",
+    "brand:render": "node scripts/render-brand.mjs build-assets",
+    "predev": "pnpm avatars:sync",
+    "dev": "vite",
+    "prebuild": "pnpm avatars:sync",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "app": "tauri dev",
+    "app:build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/plugin-autostart": "2.5.1",
+    "@tauri-apps/plugin-notification": "2.4.0",
+    "@tauri-apps/plugin-opener": "2.5.5",
+    "@tauri-apps/plugin-store": "2.4.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4",
+    "typescript": "6.0.3",
+    "vite": "8.3.0"
+  },
+  "packageManager": "pnpm@10.33.0"
+}
